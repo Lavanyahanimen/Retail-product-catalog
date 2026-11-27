@@ -1,0 +1,7 @@
+%dw 2.0
+
+type auto_871fd2d4_1011_4471_8c95_710af61f8b4b_Input_Payload = {|
+  runId: String, 
+  paths: Array<String>
+|}
+

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core
+        http://www.mulesoft.org/schema/mule/core/current/mule.xsd">
+
+    <!--
+        Global error handler for the Retail Product Catalog project.
+
+        IMPORTANT:
+        1. Reference this handler from a flow using errorHandler-ref="Retail_Global_Error_Handler".
+        2. VALIDATION:* handles errors raised by Mule Validation components.
+        3. DB:CONNECTIVITY and DB:QUERY_EXECUTION are common Mule DB connector errors.
+        4. Duplicate-key violations are commonly reported as DB:QUERY_EXECUTION;
+           detect the database-specific duplicate-key message/code in the flow if you
+           need to classify duplicates separately.
+        5. The handler logs and propagates errors. Use a local on-error-continue around
+           individual records when invalid records should be rejected while batch processing continues.
+    -->
+
+    <error-handler name="Retail_Global_Error_Handler" doc:id="retail-global-error-handler">
+
+        <!-- Data validation failures -->
+        <on-error-propagate type="VALIDATION:*"
+                            logException="true"
+                            doc:name="Validation Error">
+            <logger level="ERROR"
+                    doc:name="Log Validation Error"
+                    message="#['CATALOG_VALIDATION_REJECTED | ' ++ (error.description default 'Catalog record failed validation')]"/>
+        </on-error-propagate>
+
+        <!-- Database connection failures -->
+        <on-error-propagate type="DB:CONNECTIVITY"
+                            logException="true"
+                            doc:name="Database Connectivity Error">
+            <logger level="ERROR"
+                    doc:name="Log Database Connectivity Error"
+                    message="#['DATABASE_CONNECTION_FAILED | ' ++ (error.description default 'Database connection is unavailable')]"/>
+        </on-error-propagate>
+
+        <!-- Database query/insert/update failures -->
+        <on-error-propagate type="DB:QUERY_EXECUTION"
+                            logException="true"
+                            doc:name="Database Query Error">
+            <logger level="ERROR"
+                    doc:name="Log Database Query Error"
+                    message="#['DATABASE_QUERY_FAILED | ' ++ (error.description default 'Database query or catalog write failed')]"/>
+        </on-error-propagate>
+
+        <!-- Catch any other error not handled by the specific handlers above -->
+        <on-error-propagate type="ANY"
+                            logException="true"
+                            doc:name="Unexpected Catalog Error">
+            <logger level="ERROR"
+                    doc:name="Log Unexpected Catalog Error"
+                    message="#['UNEXPECTED_CATALOG_ERROR | ' ++ (error.description default 'An unexpected catalog processing error occurred')]"/>
+        </on-error-propagate>
+
+    </error-handler>
+
+</mule>
+

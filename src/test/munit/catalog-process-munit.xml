@@ -1,0 +1,891 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:validation="http://www.mulesoft.org/schema/mule/validation"
+      xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+      xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http" xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+        http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+http://www.mulesoft.org/schema/mule/validation http://www.mulesoft.org/schema/mule/validation/current/mule-validation.xsd">
+  <munit:config name="catalog-process-munit.xml"/>
+  <http:request-config name="MUnit_Product_HTTP_Request_Config" doc:name="MUnit Product API Request Config">
+    <http:request-connection host="127.0.0.1" port="8081"/>
+  </http:request-config>
+  <http:request-config name="MUnit_CDN_HTTP_Request_Config" doc:name="MUnit Local CDN Request Config">
+    <http:request-connection host="127.0.0.1" port="8089"/>
+  </http:request-config>
+
+  <!-- MUnit-only helper: deliberately raises an error to execute the global error handler resource. -->
+  <flow name="munit-global-error-handler-probe">
+    <raise-error type="APP:GLOBAL_ERROR_PROBE" description="Intentional MUnit probe for global error handler coverage"/>
+    <error-handler ref="Retail_Global_Error_Handler"/>
+  </flow>
+
+  <flow name="munit-validation-error-handler-probe" doc:id="59641d9f-2554-45a5-ac8e-f71e795cde8c" >
+		<validation:is-true doc:name="Is true" doc:id="eeb52b26-2f00-4ffa-940a-ff2686bc178c" message="Intentional MUnit validation failure" expression="#[false]"/>
+		<error-handler ref="Retail_Global_Error_Handler" />
+	</flow>
+	<munit:test name="global_error_handler_direct_coverage_test" description="Global error handler logs and propagates a controlled test error" expectedErrorType="APP:GLOBAL_ERROR_PROBE">
+    <munit:execution>
+      <flow-ref name="munit-global-error-handler-probe"/>
+    </munit:execution>
+  </munit:test>
+
+  <munit:test name="global_error_handler_validation_error_test" description="Global error handler logs and propagates validation failures" expectedErrorType="VALIDATION:INVALID_BOOLEAN">
+    <munit:execution>
+      <flow-ref name="munit-validation-error-handler-probe"/>
+    </munit:execution>
+  </munit:test>
+
+  <!-- Business logic tests call the source-less catalog processing subflow directly and mock all DB/CDN edges. -->
+  <munit:test name="process_new_product_test" description="Valid product is inserted and import audit completed">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-MUNIT-NEW-001|MUnit Backpack|BAGS|TrailWorks|1299.00|INR|STANDARD|IN_STOCK|ACTIVE|MUnit new item|/images/munit-new-001.jpg|2026-10-17 10:00:00']" mediaType="text/plain"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Existing SKU']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/>
+
+  <munit-tools:variables>
+    <munit-tools:variable key="#[&apos;existingProduct&apos;]" value="#[[]]"/>
+  </munit-tools:variables>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Insert New Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[payload.parsed]" is="#[MunitTools::equalTo(1)]" message="Exactly one row should be parsed"/>
+<munit-tools:assert-that expression="#[payload.new]" is="#[MunitTools::equalTo(1)]" message="The valid product should be classified NEW"/>
+<munit-tools:assert-that expression="#[payload.rejectedCount default 0]" is="#[MunitTools::equalTo(0)]" message="No row should be rejected"/>
+<munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Insert New Product']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="db:update" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+  <munit:test name="process_invalid_product_test" description="Invalid row is returned as rejected and is not persisted">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\n|Missing SKU|BAGS|TrailWorks|1299.00|INR|STANDARD|IN_STOCK|ACTIVE|Missing SKU row|/images/missing-sku.jpg|2026-10-17 10:00:00\nSKU-BAD-PRICE|Negative Price|HOME|TestBrand|-1.00|INR|STANDARD|IN_STOCK|ACTIVE|Negative price|/images/bad-price.jpg|2026-10-17 10:01:00\nSKU-BAD-CURRENCY|Bad Currency|HOME|TestBrand|10.00|XX|STANDARD|IN_STOCK|ACTIVE|Bad currency|/images/bad-currency.jpg|2026-10-17 10:02:00\nSKU-BAD-STOCK|Bad Stock|HOME|TestBrand|10.00|INR|STANDARD|UNKNOWN|ACTIVE|Bad stock status|/images/bad-stock.jpg|2026-10-17 10:03:00\nSKU-BAD-IMAGE|Bad Image|HOME|TestBrand|10.00|INR|STANDARD|IN_STOCK|ACTIVE|Malformed image path|not-a-valid-image|2026-10-17 10:04:00']" mediaType="text/plain"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[payload.parsed]" is="#[MunitTools::equalTo(5)]" message="Five invalid rows should be parsed"/>
+<munit-tools:assert-that expression="#[sizeOf(payload.rejected)]" is="#[MunitTools::equalTo(5)]" message="All five invalid rows should be rejected"/>
+<munit-tools:verify-call processor="db:select" times="0">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Existing SKU']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="db:update" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+  <munit:test name="process_unchanged_product_test" description="Matching content hash skips update and CDN invalidation">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-MUNIT-UNCHANGED-001|MUnit Mug|HOME|TestBrand|35.00|INR|STANDARD|IN_STOCK|ACTIVE|Same description|/images/munit-mug.jpg|2026-10-17 10:00:00']" mediaType="text/plain"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Existing SKU']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return><munit-tools:payload value="#[[{sku: vars.currentProduct.sku, content_hash: vars.currentProduct.contentHash, product_name: vars.currentProduct.productName, price: vars.currentProduct.price, image_path: vars.currentProduct.imagePath, short_description: vars.currentProduct.shortDescription, product_status: vars.currentProduct.productStatus}]]" mediaType="application/java"/>
+
+  <munit-tools:variables>
+    <munit-tools:variable key="#[&apos;existingProduct&apos;]" value="#[[{sku: vars.currentProduct.sku, content_hash: vars.currentProduct.contentHash, product_name: vars.currentProduct.productName, price: vars.currentProduct.price, image_path: vars.currentProduct.imagePath, short_description: vars.currentProduct.shortDescription, product_status: vars.currentProduct.productStatus}]]"/>
+  </munit-tools:variables>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Mark Unchanged Product Seen']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[payload.unchanged]" is="#[MunitTools::equalTo(1)]" message="Product should be classified UNCHANGED"/>
+<munit-tools:verify-call processor="db:update" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Mark Unchanged Product Seen']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="http:request" times="0">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Send CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+  <munit:test name="process_changed_customer_facing_product_test" description="Customer-facing change writes history and requests CDN invalidation">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-MUNIT-CHANGED-001|Changed Lamp|HOME|TestBrand|150.00|INR|STANDARD|IN_STOCK|ACTIVE|New lamp description|/images/munit-lamp-v2.jpg|2026-10-17 10:00:00']" mediaType="text/plain"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Existing SKU']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return><munit-tools:payload value="#[[{sku: vars.currentProduct.sku, content_hash: &quot;OLD_HASH&quot;, product_name: &quot;Old Lamp&quot;, price: 100.00, image_path: &quot;/images/munit-lamp-old.jpg&quot;, short_description: &quot;Old lamp description&quot;, product_status: &quot;ACTIVE&quot;}]]" mediaType="application/java"/>
+
+  <munit-tools:variables>
+    <munit-tools:variable key="#[&apos;existingProduct&apos;]" value='#[[{sku: vars.currentProduct.sku, content_hash: "OLD_HASH", product_name: "Old Lamp", price: 100.00, image_path: "/images/munit-lamp-old.jpg", short_description: "Old lamp description", product_status: "ACTIVE"}]]'/>
+  </munit-tools:variables>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Update Changed Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Set Product Review Hold']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Write Change History']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="http:request">
+<munit-tools:then-return>
+<munit-tools:payload value='#[{status: "ACCEPTED", provider: "MUNIT_MOCK"}]' mediaType="application/java"/>
+<munit-tools:attributes value='#[{statusCode: 202, headers: {}, reasonPhrase: "Accepted"}]'/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[payload.changed]" is="#[MunitTools::equalTo(1)]" message="Product should be classified CHANGED"/>
+<munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Write Change History']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="http:request" atLeast="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Send CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+  <munit:test name="process_changed_non_customer_facing_product_test" description="Non-customer-facing change writes history but skips CDN invalidation">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-MUNIT-BRAND-001|Brand Change Product|HOME|NewBrand|35.00|INR|STANDARD|IN_STOCK|ACTIVE|Same description|/images/munit-brand.jpg|2026-10-17 10:00:00']" mediaType="text/plain"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Existing SKU']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return><munit-tools:payload value="#[[{sku: vars.currentProduct.sku, content_hash: &quot;OLD_HASH&quot;, product_name: vars.currentProduct.productName, price: vars.currentProduct.price, image_path: vars.currentProduct.imagePath, short_description: vars.currentProduct.shortDescription, product_status: vars.currentProduct.productStatus}]]" mediaType="application/java"/>
+
+  <munit-tools:variables>
+    <munit-tools:variable key="#[&apos;existingProduct&apos;]" value='#[[{sku: vars.currentProduct.sku, content_hash: "OLD_HASH", product_name: vars.currentProduct.productName, price: vars.currentProduct.price, image_path: vars.currentProduct.imagePath, short_description: vars.currentProduct.shortDescription, product_status: vars.currentProduct.productStatus}]]'/>
+  </munit-tools:variables>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Update Changed Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Set Product Review Hold']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Write Change History']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="http:request">
+<munit-tools:then-return>
+<munit-tools:payload value='#[{status: "ACCEPTED", provider: "MUNIT_MOCK"}]' mediaType="application/java"/>
+<munit-tools:attributes value='#[{statusCode: 202, headers: {}, reasonPhrase: "Accepted"}]'/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[payload.changed]" is="#[MunitTools::equalTo(1)]" message="Product should be classified CHANGED"/>
+<munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Write Change History']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="http:request" times="0">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Send CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="db:insert" times="0">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+  <munit:test name="process_full_extract_delist_test" description="Clean full extract runs the missing-product delist query">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-MUNIT-FULL-001|Full Extract Product|BAGS|TrailWorks|1299.00|INR|STANDARD|IN_STOCK|ACTIVE|MUnit new item|/images/munit-new-001.jpg|2026-10-17 10:00:00']" mediaType="text/plain"/>
+<munit:attributes value="#[{fileName: 'FULL_MUNIT_TEST.csv'}]"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Existing SKU']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/>
+
+  <munit-tools:variables>
+    <munit-tools:variable key="#[&apos;existingProduct&apos;]" value="#[[]]"/>
+  </munit-tools:variables>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Insert New Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Delist Missing Products']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[payload.new]" is="#[MunitTools::equalTo(1)]" message="Full extract product should be new"/>
+<munit-tools:verify-call processor="db:update" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Delist Missing Products']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+  <munit:test name="process_full_extract_with_rejected_rows_skips_delist_test" description="Full extract with invalid rows must not delist existing products">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\n|Missing SKU|BAGS|TrailWorks|1299.00|INR|STANDARD|IN_STOCK|ACTIVE|MUnit new item|/images/munit-new-001.jpg|2026-10-17 10:00:00']" mediaType="text/plain"/>
+<munit:attributes value="#[{fileName: 'FULL_MUNIT_INVALID.csv'}]"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Delist Missing Products']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[sizeOf(payload.rejected)]" is="#[MunitTools::equalTo(1)]" message="Invalid row should be rejected"/>
+<munit-tools:verify-call processor="db:update" times="0">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Delist Missing Products']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+  <munit:test name="process_empty_catalog_test" description="Header-only catalog completes with zero records">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat']" mediaType="text/plain"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[payload.parsed]" is="#[MunitTools::equalTo(0)]" message="Header-only file should parse zero records"/>
+<munit-tools:assert-that expression="#[payload.new]" is="#[MunitTools::equalTo(0)]" message="No products should be inserted"/>
+<munit-tools:verify-call processor="db:select" times="0">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Existing SKU']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+  <munit:test name="global_error_handler_propagates_database_error_test" description="Global handler logs and propagates an import-audit database failure" expectedErrorType="DB:QUERY_EXECUTION">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-MUNIT-NEW-001|MUnit Backpack|BAGS|TrailWorks|1299.00|INR|STANDARD|IN_STOCK|ACTIVE|MUnit new item|/images/munit-new-001.jpg|2026-10-17 10:00:00']" mediaType="text/plain"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:error typeId="#['DB:QUERY_EXECUTION']"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+</munit:test>
+
+  <munit:test name="global_error_handler_propagates_db_connectivity_error_test" description="Global handler logs and propagates database connectivity failures" expectedErrorType="DB:CONNECTIVITY">
+    <munit:behavior>
+      <munit:set-event>
+        <munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-MUNIT-CONNECTIVITY-001|Connectivity probe|TEST|MUnit|10.00|INR|STANDARD|IN_STOCK|ACTIVE|Connectivity error probe|/images/connectivity-probe.jpg|2026-10-21 09:00:00']" mediaType="text/plain"/>
+      </munit:set-event>
+      <munit-tools:mock-when processor="db:insert">
+        <munit-tools:with-attributes>
+          <munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+        </munit-tools:with-attributes>
+        <munit-tools:then-return>
+          <munit-tools:error typeId="#['DB:CONNECTIVITY']"/>
+        </munit-tools:then-return>
+      </munit-tools:mock-when>
+    </munit:behavior>
+    <munit:execution>
+      <flow-ref name="process-catalog-file"/>
+    </munit:execution>
+  </munit:test>
+
+  <munit:test name="send_cdn_invalidation_success_test" description="Successful CDN invalidation is persisted in the audit table">
+  <munit:behavior>
+    <munit:set-event><munit:payload value="#[{runId: 'MUNIT-CDN-OK', paths: ['/products/SKU-OK', '/images/ok.jpg']}]" mediaType="application/java"/></munit:set-event>
+    <munit-tools:mock-when processor="http:request">
+<munit-tools:then-return>
+<munit-tools:payload value='#[{status: "ACCEPTED", provider: "MUNIT_MOCK"}]' mediaType="application/java"/>
+<munit-tools:attributes value='#[{statusCode: 202, headers: {}, reasonPhrase: "Accepted"}]'/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+    <munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+  </munit:behavior>
+  <munit:execution><flow-ref name="send-cdn-invalidation"/></munit:execution>
+  <munit:validation>
+    <munit-tools:assert-that expression="#[vars.cdnProviderStatus]" is="#[MunitTools::equalTo('ACCEPTED')]" message="Accepted CDN response should be tracked"/>
+    <munit-tools:assert-that expression="#[vars.cdnHttpStatus]" is="#[MunitTools::equalTo(202)]" message="HTTP status should be captured"/>
+    <munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+  </munit:validation>
+</munit:test>
+  <munit:test name="send_cdn_invalidation_failure_test" description="Failed CDN calls are retried and recorded without stopping the test">
+  <munit:behavior>
+    <munit:set-event><munit:payload value="#[{runId: 'MUNIT-CDN-FAIL', paths: ['/products/SKU-FAIL']}]" mediaType="application/java"/></munit:set-event>
+    <munit-tools:mock-when processor="http:request">
+<munit-tools:then-return>
+<munit-tools:error typeId="#['HTTP:CONNECTIVITY']"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+    <munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+  </munit:behavior>
+  <munit:execution><flow-ref name="send-cdn-invalidation"/></munit:execution>
+  <munit:validation>
+    <munit-tools:assert-that expression="#[vars.cdnProviderStatus]" is="#[MunitTools::equalTo('FAILED')]" message="CDN failure should be captured"/>
+    <munit-tools:assert-that expression="#[vars.cdnAttemptCount]" is="#[MunitTools::equalTo(3)]" message="Two retries mean up to three total attempts"/>
+    <munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+  <munit-tools:verify-call processor="http:request" times="3">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Send CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+<munit:test name="send_cdn_invalidation_429_test" description="HTTP 429 rate limits are retried and recorded with status 429">
+  <munit:behavior>
+    <munit:set-event><munit:payload value="#[{runId: 'MUNIT-CDN-FAIL', paths: ['/products/SKU-FAIL']}]" mediaType="application/java"/></munit:set-event>
+    <munit-tools:mock-when processor="http:request">
+<munit-tools:then-return>
+<munit-tools:error typeId="#['HTTP:TOO_MANY_REQUESTS']"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+    <munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+  </munit:behavior>
+  <munit:execution><flow-ref name="send-cdn-invalidation"/></munit:execution>
+  <munit:validation>
+    <munit-tools:assert-that expression="#[vars.cdnProviderStatus]" is="#[MunitTools::equalTo('FAILED')]" message="CDN failure should be captured"/>
+    <munit-tools:assert-that expression="#[vars.cdnAttemptCount]" is="#[MunitTools::equalTo(3)]" message="Two retries mean up to three total attempts"/>
+    <munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+  <munit-tools:verify-call processor="http:request" times="3">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Send CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:assert-that expression="#[vars.cdnHttpStatus]" is="#[MunitTools::equalTo(429)]" message="HTTP 429 must be preserved in the CDN audit status"/>
+    <munit-tools:assert-that expression="#[vars.httpStatus]" is="#[MunitTools::equalTo(429)]" message="Rate limit should set the retryable 429 status"/>
+    </munit:validation>
+</munit:test>
+  <munit:test name="get_product_missing_sku_test" description="GET products rejects a request without sku">
+      <munit:enable-flow-sources><munit:enable-flow-source value="catalog-product-systemFlow"/></munit:enable-flow-sources>
+      <munit:execution><http:request config-ref="MUnit_Product_HTTP_Request_Config" method="GET" path="/products" sendBodyMode="ALWAYS">
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(400)]" message="Missing SKU should return 400"/></munit:validation>
+    </munit:test>
+  <munit:test name="get_product_found_test" description="GET products returns an existing product">
+      <munit:enable-flow-sources><munit:enable-flow-source value="catalog-product-systemFlow"/></munit:enable-flow-sources>
+      <munit:behavior><munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value='#[[{sku: "SKU-API-FOUND", product_name: "API Test Product", price: 12.5}]]' mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when></munit:behavior>
+      <munit:execution><http:request config-ref="MUnit_Product_HTTP_Request_Config" method="GET" path="/products" sendBodyMode="ALWAYS">
+<http:query-params><![CDATA[#[{sku: 'SKU-API-FOUND'}]]]></http:query-params>
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(200)]" message="Found product should return 200"/>
+<munit-tools:assert-that expression="#[write(payload, 'application/json') contains 'SKU-API-FOUND']" is="#[MunitTools::equalTo(true)]" message="Response should contain the requested SKU"/></munit:validation>
+    </munit:test>
+  <munit:test name="get_product_not_found_test" description="GET products returns 404-style payload when no SKU matches">
+      <munit:enable-flow-sources><munit:enable-flow-source value="catalog-product-systemFlow"/></munit:enable-flow-sources>
+      <munit:behavior><munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[[]]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when></munit:behavior>
+      <munit:execution><http:request config-ref="MUnit_Product_HTTP_Request_Config" method="GET" path="/products" sendBodyMode="ALWAYS">
+<http:query-params><![CDATA[#[{sku: 'SKU-API-MISSING'}]]]></http:query-params>
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(404)]" message="Missing product should return 404"/>
+<munit-tools:assert-that expression="#[write(payload, 'application/json') contains 'Product not found']" is="#[MunitTools::equalTo(true)]" message="Not-found payload should be returned"/></munit:validation>
+    </munit:test>
+  <munit:test name="get_product_db_error_test" description="GET products converts database errors into a 500 response">
+      <munit:enable-flow-sources><munit:enable-flow-source value="catalog-product-systemFlow"/></munit:enable-flow-sources>
+      <munit:behavior><munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:error typeId="#['DB:QUERY_EXECUTION']"/>
+</munit-tools:then-return>
+</munit-tools:mock-when></munit:behavior>
+      <munit:execution><http:request config-ref="MUnit_Product_HTTP_Request_Config" method="GET" path="/products" sendBodyMode="ALWAYS">
+<http:query-params><![CDATA[#[{sku: 'SKU-API-ERR'}]]]></http:query-params>
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(500)]" message="GET database failure should return 500"/></munit:validation>
+    </munit:test>
+  <munit:test name="create_product_success_test" description="POST products inserts a valid request and returns the SKU">
+      <munit:enable-flow-sources><munit:enable-flow-source value="create-product-flow"/></munit:enable-flow-sources>
+      <munit:behavior><munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Insert Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when></munit:behavior>
+      <munit:execution><set-payload value="#[write({sku: 'SKU-API-POST-001', product_name: 'MUnit API Product', category_code: 'TEST', brand: 'MUnit', price: 15.5, currency: 'INR', tax_class: 'STANDARD', stock_status: 'IN_STOCK', product_status: 'ACTIVE', short_description: 'Created by MUnit', image_path: '/images/api-test.jpg'}, 'application/json') as String]" mimeType="application/json" doc:name="Set Valid Product Request"/>
+<http:request config-ref="MUnit_Product_HTTP_Request_Config" method="POST" path="/products" sendBodyMode="ALWAYS">
+<http:headers><![CDATA[#[{"Content-Type": "application/json"}]]]></http:headers>
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(201)]" message="Create product should return 201"/>
+<munit-tools:assert-that expression="#[write(payload, 'application/json') contains 'SKU-API-POST-001']" is="#[MunitTools::equalTo(true)]" message="Created response should include SKU"/></munit:validation>
+    </munit:test>
+  <munit:test name="create_product_validation_error_test" description="POST products returns 400 for missing required fields">
+      <munit:enable-flow-sources><munit:enable-flow-source value="create-product-flow"/></munit:enable-flow-sources>
+      <munit:execution><set-payload value="#[write({sku: '', product_name: '', category_code: '', brand: '', price: null, currency: '', tax_class: '', stock_status: '', product_status: ''}, 'application/json') as String]" mimeType="application/json" doc:name="Set Invalid Product Request"/>
+<http:request config-ref="MUnit_Product_HTTP_Request_Config" method="POST" path="/products" sendBodyMode="ALWAYS">
+<http:headers><![CDATA[#[{"Content-Type": "application/json"}]]]></http:headers>
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(400)]" message="Missing required fields should return 400"/></munit:validation>
+    </munit:test>
+  <munit:test name="create_product_conflict_test" description="POST products returns 409 when the database rejects a duplicate">
+      <munit:enable-flow-sources><munit:enable-flow-source value="create-product-flow"/></munit:enable-flow-sources>
+      <munit:behavior><munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Insert Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:error typeId="#['DB:QUERY_EXECUTION']"/>
+</munit-tools:then-return>
+</munit-tools:mock-when></munit:behavior>
+      <munit:execution><set-payload value="#[write({sku: 'SKU-API-POST-001', product_name: 'MUnit API Product', category_code: 'TEST', brand: 'MUnit', price: 15.5, currency: 'INR', tax_class: 'STANDARD', stock_status: 'IN_STOCK', product_status: 'ACTIVE', short_description: 'Created by MUnit', image_path: '/images/api-test.jpg'}, 'application/json') as String]" mimeType="application/json" doc:name="Set Duplicate Product Request"/>
+<http:request config-ref="MUnit_Product_HTTP_Request_Config" method="POST" path="/products" sendBodyMode="ALWAYS">
+<http:headers><![CDATA[#[{"Content-Type": "application/json"}]]]></http:headers>
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(409)]" message="Insert query error should be mapped to 409"/></munit:validation>
+    </munit:test>
+  <munit:test name="create_product_unexpected_db_error_test" description="POST products maps other database errors to a 500 response">
+      <munit:enable-flow-sources><munit:enable-flow-source value="create-product-flow"/></munit:enable-flow-sources>
+      <munit:behavior><munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Insert Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:error typeId="#['DB:CONNECTIVITY']"/>
+</munit-tools:then-return>
+</munit-tools:mock-when></munit:behavior>
+      <munit:execution><set-payload value="#[write({sku: 'SKU-API-POST-001', product_name: 'MUnit API Product', category_code: 'TEST', brand: 'MUnit', price: 15.5, currency: 'INR', tax_class: 'STANDARD', stock_status: 'IN_STOCK', product_status: 'ACTIVE', short_description: 'Created by MUnit', image_path: '/images/api-test.jpg'}, 'application/json') as String]" mimeType="application/json" doc:name="Set Product Request For DB Error"/>
+<http:request config-ref="MUnit_Product_HTTP_Request_Config" method="POST" path="/products" sendBodyMode="ALWAYS">
+<http:headers><![CDATA[#[{"Content-Type": "application/json"}]]]></http:headers>
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(500)]" message="Unexpected DB errors should return 500"/></munit:validation>
+    </munit:test>
+  <munit:test name="get_product_count_success_test" description="GET product-count returns the count in the API schema">
+      <munit:enable-flow-sources><munit:enable-flow-source value="get-product-count-flow"/></munit:enable-flow-sources>
+      <munit:behavior><munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Count Products']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[[{product_count: 5}]]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when></munit:behavior>
+      <munit:execution><http:request config-ref="MUnit_Product_HTTP_Request_Config" method="GET" path="/product-count" sendBodyMode="ALWAYS">
+<http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(200)]" message="Count endpoint should return 200"/>
+<munit-tools:assert-that expression="#[write(payload, 'application/json') contains '5']" is="#[MunitTools::equalTo(true)]" message="Response should include count 5"/></munit:validation>
+    </munit:test>
+  <munit:test name="cdn_mock_endpoint_test" description="CDN mock endpoint returns accepted response">
+      <munit:enable-flow-sources><munit:enable-flow-source value="catalog-cdn-systemFlow"/></munit:enable-flow-sources>
+      <munit:execution><set-payload value="#[write({'runId': 'MUNIT-LOCAL-CDN', 'paths': ['/products/SKU-LOCAL']}, 'application/json') as String]" mimeType="application/json" doc:name="Set CDN Request"/>
+<http:request config-ref="MUnit_CDN_HTTP_Request_Config" method="POST" path="/api/v2/invalidations" sendBodyMode="ALWAYS">
+  <http:headers><![CDATA[#[{"Content-Type": "application/json"}]]]></http:headers>
+  <http:response-validator><http:success-status-code-validator values="200..599"/></http:response-validator>
+</http:request></munit:execution>
+      <munit:validation><munit-tools:assert-that expression="#[attributes.statusCode]" is="#[MunitTools::equalTo(202)]" message="Local CDN endpoint should return 202"/>
+<munit-tools:assert-that expression="#[write(payload, 'application/json') contains 'ACCEPTED']" is="#[MunitTools::equalTo(true)]" message="Local CDN response should be accepted"/></munit:validation>
+    </munit:test>
+
+<munit:test name="process_changed_product_cdn_audit_error_test" description="CDN audit DB failure is contained by the catalog processing Try scope">
+<munit:behavior><munit:set-event>
+<munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-MUNIT-CHANGED-001|Changed Lamp|HOME|TestBrand|150.00|INR|STANDARD|IN_STOCK|ACTIVE|New lamp description|/images/munit-lamp-v2.jpg|2026-10-17 10:00:00']" mediaType="text/plain"/>
+</munit:set-event>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Create Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1, generatedKeys: []}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:select">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Find Existing SKU']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return><munit-tools:payload value="#[[{sku: vars.currentProduct.sku, content_hash: &quot;OLD_HASH&quot;, product_name: &quot;Old Lamp&quot;, price: 100.00, image_path: &quot;/images/munit-lamp-old.jpg&quot;, short_description: &quot;Old lamp description&quot;, product_status: &quot;ACTIVE&quot;}]]" mediaType="application/java"/>
+
+  <munit-tools:variables>
+    <munit-tools:variable key="#[&apos;existingProduct&apos;]" value='#[[{sku: vars.currentProduct.sku, content_hash: "OLD_HASH", product_name: "Old Lamp", price: 100.00, image_path: "/images/munit-lamp-old.jpg", short_description: "Old lamp description", product_status: "ACTIVE"}]]'/>
+  </munit-tools:variables>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Update Changed Product']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Set Product Review Hold']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Write Change History']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="http:request">
+<munit-tools:then-return>
+<munit-tools:payload value='#[{status: "ACCEPTED", provider: "MUNIT_MOCK"}]' mediaType="application/java"/>
+<munit-tools:attributes value='#[{statusCode: 202, headers: {}, reasonPhrase: "Accepted"}]'/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:insert">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return><munit-tools:error typeId="#['DB:QUERY_EXECUTION']"/></munit-tools:then-return>
+</munit-tools:mock-when>
+<munit-tools:mock-when processor="db:update">
+<munit-tools:with-attributes>
+<munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/>
+</munit-tools:with-attributes>
+<munit-tools:then-return>
+<munit-tools:payload value="#[{affectedRows: 1}]" mediaType="application/java"/>
+</munit-tools:then-return>
+</munit-tools:mock-when>
+</munit:behavior>
+<munit:execution><flow-ref name="process-catalog-file"/></munit:execution>
+<munit:validation>
+<munit-tools:assert-that expression="#[payload.changed]" is="#[MunitTools::equalTo(1)]" message="Product should be classified CHANGED"/>
+<munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Write Change History']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="http:request" atLeast="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Send CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="db:insert" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Record CDN Invalidation']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+<munit-tools:verify-call processor="db:update" times="1">
+      <munit-tools:with-attributes><munit-tools:with-attribute attributeName='#["doc:name"]' whereValue="#['Complete Import Audit']"/></munit-tools:with-attributes>
+    </munit-tools:verify-call>
+</munit:validation>
+</munit:test>
+
+  <munit:test name="catalog_experience_listener_success_test" description="Listener processing chain delegates the received catalog file">
+    <munit:behavior>
+      <munit:set-event>
+        <munit:payload value="#['sku|productname|categorycode|brand|price|currency|taxclass|stockstatus|productstatus|shortdescription|imagepath|updatedat\nSKU-EXP-001|Experience Test|HOME|TestBrand|25.00|INR|STANDARD|IN_STOCK|ACTIVE|test description|/images/experience-test.jpg|2026-10-18 10:00:00']" mediaType="text/plain"/>
+        <munit:attributes value="#[{fileName: 'MUNIT_EXPERIENCE.csv'}]"/>
+      </munit:set-event>
+      <munit-tools:mock-when processor="mule:flow-ref">
+        <munit-tools:with-attributes>
+          <munit-tools:with-attribute attributeName="name" whereValue="#['process-catalog-file']"/>
+        </munit-tools:with-attributes>
+        <munit-tools:then-return>
+          <munit-tools:payload value="#[{parsed: 1, new: 1, changed: 0, unchanged: 0, rejected: []}]" mediaType="application/java"/>
+        </munit-tools:then-return>
+      </munit-tools:mock-when>
+    </munit:behavior>
+    <munit:execution>
+      <flow-ref name="catalog-experience-file-listener"/>
+    </munit:execution>
+    <munit:validation>
+      <munit-tools:verify-call processor="mule:flow-ref" times="1">
+        <munit-tools:with-attributes>
+          <munit-tools:with-attribute attributeName="name" whereValue="#['process-catalog-file']"/>
+        </munit-tools:with-attributes>
+      </munit-tools:verify-call>
+      <munit-tools:assert-that expression="#[payload.parsed]" is="#[MunitTools::equalTo(1)]" message="The listener chain should return the processing summary"/>
+    </munit:validation>
+  </munit:test>
+
+  <munit:test name="catalog_experience_listener_error_handling_test" description="Listener processing errors are logged and contained by the local error handler">
+    <munit:behavior>
+      <munit:set-event>
+        <munit:payload value="#['test payload']" mediaType="text/plain"/>
+        <munit:attributes value="#[{fileName: 'MUNIT_BROKEN.csv'}]"/>
+      </munit:set-event>
+      <munit-tools:mock-when processor="mule:flow-ref">
+        <munit-tools:with-attributes>
+          <munit-tools:with-attribute attributeName="name" whereValue="#['process-catalog-file']"/>
+        </munit-tools:with-attributes>
+        <munit-tools:then-return>
+          <munit-tools:error typeId="#['MULE:EXPRESSION']"/>
+        </munit-tools:then-return>
+      </munit-tools:mock-when>
+    </munit:behavior>
+    <munit:execution>
+      <flow-ref name="catalog-experience-file-listener"/>
+    </munit:execution>
+    <munit:validation>
+      <munit-tools:verify-call processor="mule:flow-ref" times="1">
+        <munit-tools:with-attributes>
+          <munit-tools:with-attribute attributeName="name" whereValue="#['process-catalog-file']"/>
+        </munit-tools:with-attributes>
+      </munit-tools:verify-call>
+    </munit:validation>
+  </munit:test>
+
+</mule>

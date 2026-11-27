@@ -1,0 +1,4 @@
+%dw 2.0
+
+type auto_871fd2d4_1011_4471_8c95_710af61f8b4b_Input_Variables_existingProduct = Array<{|  sku: String,   content_hash?: String,   product_name: String,   category_code: String,   brand: String,   price: Number,   currency: String,   tax_class: String,   stock_status: String,   product_status: String,   short_description?: Any,   image_path?: String|}>
+

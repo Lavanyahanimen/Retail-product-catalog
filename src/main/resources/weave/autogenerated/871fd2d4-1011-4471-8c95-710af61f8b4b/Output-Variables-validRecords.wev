@@ -1,0 +1,4 @@
+%dw 2.0
+
+type auto_871fd2d4_1011_4471_8c95_710af61f8b4b_Output_Variables_validRecords = Array<{|  brand*: String,   categoryCode*: String,   contentHash: String | Null,   currency*: String,   imagePath*: String,   price*: Number | Null,   priceText: String,   productName*: String,   productStatus*: String,   shortDescription*: String,   sku*: String,   stockStatus*: String,   taxClass*: String,   updatedAt: String,   valid: Boolean,   validationMessage: "Valid" | "Missing SKU" | "Missing product name" | "Missing category code" | "Missing brand" | "Price must be a positive numeric value" | "Price must be positive" | "Currency must be a 3-letter code" | "Missing tax class" | "Unsupported stock status" | "Unsupported product status" | "Missing image path" | "Malformed image path"|}>
+
